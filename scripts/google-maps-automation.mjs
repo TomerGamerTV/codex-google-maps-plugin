@@ -14,6 +14,10 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function waitBrieflyForNetwork(page) {
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
+}
+
 function mapsSearchUrl(query) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
@@ -97,9 +101,10 @@ async function launchBrowser({ headless = false, profileDir = DEFAULT_PROFILE_DI
 
 async function closeAutomationSession(session) {
   if (!session) return;
-  if (session.remote) return;
   await session.browser?.close?.().catch(() => {});
-  await session.context?.close?.().catch(() => {});
+  if (!session.remote) {
+    await session.context?.close?.().catch(() => {});
+  }
 }
 
 async function clickFirst(page, candidates, timeout = 6000) {
@@ -132,18 +137,63 @@ async function openMaps(options = {}) {
   const session = await launchBrowser(options);
   const { page, profileDir } = session;
   await page.goto(MAPS_HOME, { waitUntil: "domcontentloaded" });
-  await page.waitForLoadState("networkidle").catch(() => {});
+  await waitBrieflyForNetwork(page);
   return { ...session, page, profileDir };
 }
 
 async function searchPlace(page, queryOrUrl) {
+  await closeSidePanelIfOpen(page);
   if (/^https?:\/\//i.test(queryOrUrl)) {
     await page.goto(queryOrUrl, { waitUntil: "domcontentloaded" });
   } else {
-    await page.goto(mapsSearchUrl(queryOrUrl), { waitUntil: "domcontentloaded" });
+    await page.goto(MAPS_HOME, { waitUntil: "domcontentloaded" });
+    await waitBrieflyForNetwork(page);
+    const searchBox = page.locator("#searchboxinput").first();
+    if (await searchBox.isVisible().catch(() => false)) {
+      await searchBox.click();
+      await searchBox.fill(queryOrUrl);
+      const searchButton = page.locator("#searchbox-searchbutton").first();
+      if (await searchButton.isVisible().catch(() => false)) {
+        await searchButton.click();
+      } else {
+        await page.keyboard.press("Enter");
+      }
+    } else {
+      await page.goto(mapsSearchUrl(queryOrUrl), { waitUntil: "domcontentloaded" });
+    }
   }
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await delay(1500);
+  await waitBrieflyForNetwork(page);
+  await delay(1000);
+  const primaryName = queryOrUrl.split(",")[0].trim();
+  const matchingResult = page.getByText(primaryName, { exact: false }).first();
+  if (await matchingResult.isVisible().catch(() => false)) {
+    const box = await matchingResult.boundingBox().catch(() => undefined);
+    if (box) {
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2).catch(() => {});
+    } else {
+      await matchingResult.click().catch(() => {});
+    }
+    await waitBrieflyForNetwork(page);
+    await delay(700);
+  }
+}
+
+async function closeSidePanelIfOpen(page) {
+  const closeButtons = page.locator("button[aria-label='Close']");
+  for (let index = 0; index < await closeButtons.count(); index += 1) {
+    const closeButton = closeButtons.nth(index);
+    const box = await closeButton.boundingBox().catch(() => undefined);
+    if (box && box.x < 480 && box.y < 90 && await closeButton.isVisible().catch(() => false)) {
+      await closeButton.click().catch(() => {});
+      await delay(700);
+      return;
+    }
+  }
+  const fallback = closeButtons.first();
+  if (await fallback.isVisible().catch(() => false)) {
+    await fallback.click().catch(() => {});
+    await delay(500);
+  }
 }
 
 async function ensureSignedIn(page) {
@@ -156,10 +206,9 @@ async function ensureSignedIn(page) {
 async function clickSave(page) {
   const clicked = await clickFirst(page, [
     page.getByRole("button", { name: /^save$/i }),
-    page.getByRole("button", { name: /save/i }),
     page.locator("[aria-label='Save']").first(),
     page.locator("button:has-text('Save')").first()
-  ]);
+  ], 8000);
   if (!clicked) {
     throw new Error("Could not find the Save button. The place may not be selected, or Google Maps UI changed.");
   }
@@ -211,12 +260,29 @@ async function setExistingListSelection(page, listName, { createOnly = false } =
     return { found: true, changed: false };
   }
 
-  const existing = page.getByText(listName, { exact: true }).first();
-  if (await existing.isVisible().catch(() => false)) {
+  const exactTextMatches = page.getByText(listName, { exact: true });
+  const visibleTextMatches = [];
+  for (let index = 0; index < await exactTextMatches.count(); index += 1) {
+    const match = exactTextMatches.nth(index);
+    if (await match.isVisible().catch(() => false)) {
+      visibleTextMatches.push(match);
+    }
+  }
+  if (visibleTextMatches.length > 1) {
+    throw new Error(`Multiple visible lists named "${listName}" were found. Clean up duplicate list names or use a unique list name before running automation.`);
+  }
+  if (visibleTextMatches.length === 1) {
+    const existing = visibleTextMatches[0];
     if (createOnly) {
       return { found: true, changed: false };
     }
-    await existing.click();
+    const row = existing.locator("xpath=ancestor::*[@role='menuitemradio' or @role='menuitemcheckbox'][1]");
+    const target = await row.count() > 0 ? row.first() : existing;
+    const checked = await target.getAttribute("aria-checked").catch(() => undefined);
+    if (checked === "true") {
+      return { found: true, changed: false };
+    }
+    await target.click();
     await delay(1200);
     return { found: true, changed: true };
   }
@@ -384,7 +450,7 @@ async function removePlaceFromList({ listName, place, headless = false, profileD
   }
 }
 
-async function batchAddPlacesToList({ listName, places, dryRun = true, headless = false, profileDir = DEFAULT_PROFILE_DIR, cdpPort = DEFAULT_CDP_PORT, captureError = false, screenshotDir, allowCreateList = false } = {}) {
+async function batchAddPlacesToList({ listName, places, dryRun = true, headless = false, profileDir = DEFAULT_PROFILE_DIR, cdpPort = DEFAULT_CDP_PORT, captureError = false, screenshotDir, allowCreateList = false, failFast = true } = {}) {
   if (!listName) throw new Error("listName is required.");
   if (!Array.isArray(places) || places.length === 0) throw new Error("places must be a non-empty array.");
   const results = [];
@@ -420,6 +486,9 @@ async function batchAddPlacesToList({ listName, places, dryRun = true, headless 
             error: error.message,
             screenshot: error.screenshot
           });
+          if (failFast) {
+            break;
+          }
         }
       }
     } finally {
@@ -431,6 +500,7 @@ async function batchAddPlacesToList({ listName, places, dryRun = true, headless 
     operation: "batchAddPlacesToList",
     listName,
     dryRun,
+    failFast,
     count: places.length,
     results
   };
@@ -440,7 +510,7 @@ async function openSavedLists({ headless = false, profileDir = DEFAULT_PROFILE_D
   const session = await launchBrowser({ headless, profileDir, cdpPort });
   const { page, profileDir: usedProfileDir } = session;
   await page.goto(MAPS_SAVED, { waitUntil: "domcontentloaded" });
-  await page.waitForLoadState("networkidle").catch(() => {});
+  await waitBrieflyForNetwork(page);
   await ensureSignedIn(page);
   return {
     ok: true,
@@ -457,7 +527,7 @@ async function auditVisibleSavedLists({ headless = false, profileDir = DEFAULT_P
   const { page, profileDir: usedProfileDir } = session;
   try {
     await page.goto(MAPS_SAVED, { waitUntil: "domcontentloaded" });
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await waitBrieflyForNetwork(page);
     await ensureSignedIn(page);
     await delay(1500);
     const text = await page.locator("body").innerText().catch(() => "");

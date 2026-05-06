@@ -145,6 +145,7 @@ registerAutomationTool(
       listName: z.string(),
       places: z.array(z.string()).min(1),
       dryRun: z.boolean().optional(),
+      failFast: z.boolean().optional(),
       ...browserOptions
     }
   },
