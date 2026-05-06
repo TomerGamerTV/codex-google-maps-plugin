@@ -1,0 +1,47 @@
+{
+  "name": "google-maps",
+  "version": "0.1.0",
+  "description": "Manage Google Maps saved lists through local browser automation with the user's signed-in account.",
+  "author": {
+    "name": "TomerGamerTV",
+    "email": "",
+    "url": "https://github.com/TomerGamerTV"
+  },
+  "homepage": "https://github.com/TomerGamerTV/codex-google-maps-plugin",
+  "repository": "https://github.com/TomerGamerTV/codex-google-maps-plugin",
+  "license": "MIT",
+  "keywords": [
+    "google-maps",
+    "maps",
+    "places",
+    "saved-lists",
+    "location-management"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Google Maps",
+    "shortDescription": "Organize saved places and Google Maps lists.",
+    "longDescription": "Use Codex to help manage Google Maps saved lists without requiring a paid Maps API key: create planning lists, find and disambiguate places, add locations to existing lists, audit saved items, and prepare batch changes through a local authenticated browser session. Maps URLs can open searches and place pages without an API key; saved-list changes are performed through the Google Maps web UI.",
+    "developerName": "TomerGamerTV",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write",
+      "Account",
+      "Location Search"
+    ],
+    "websiteURL": "https://www.google.com/maps",
+    "privacyPolicyURL": "https://policies.google.com/privacy",
+    "termsOfServiceURL": "https://policies.google.com/terms",
+    "defaultPrompt": [
+      "Create a Google Maps list for my trip.",
+      "Add these restaurants to my saved list.",
+      "Find duplicates across my Maps lists."
+    ],
+    "brandColor": "#1A73E8",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/logo.svg",
+    "screenshots": []
+  }
+}

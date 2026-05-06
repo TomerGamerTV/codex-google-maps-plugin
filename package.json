@@ -1,0 +1,15 @@
+{
+  "name": "codex-google-maps-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Google Maps saved-list automation for Codex without Google Maps API keys.",
+  "scripts": {
+    "mcp": "node ./scripts/mcp-server.mjs",
+    "maps": "node ./scripts/google-maps-automation.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "latest",
+    "playwright": "latest"
+  }
+}

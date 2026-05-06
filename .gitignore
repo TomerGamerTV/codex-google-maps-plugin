@@ -1,0 +1,14 @@
+node_modules/
+npm-debug.log*
+
+# Local browser profiles and runtime artifacts
+.codex-google-maps-profile/
+.tmp-*/
+google-maps-error-*.png
+*.webm
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
