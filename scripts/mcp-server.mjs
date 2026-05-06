@@ -13,7 +13,8 @@ const browserOptions = {
   cdpPort: z.number().int().optional(),
   headless: z.boolean().optional(),
   captureError: z.boolean().optional(),
-  screenshotDir: z.string().optional()
+  screenshotDir: z.string().optional(),
+  allowCreateList: z.boolean().optional()
 };
 
 function asText(result) {

@@ -9,6 +9,7 @@ Local Google Maps saved-list automation for Codex. It uses a real local Chrome o
 - Add a place or Google Maps URL to a saved list.
 - Remove a place from a saved list.
 - Batch-add places with dry-run preview by default.
+- Batch-add refuses to create a missing list by default, so a typo does not create duplicate saved lists.
 - Open and audit the visible saved-lists page.
 - Capture optional screenshots when UI automation fails.
 

@@ -186,8 +186,19 @@ async function captureFailure(page, { captureError = false, screenshotDir } = {}
 }
 
 async function setExistingListSelection(page, listName, { createOnly = false } = {}) {
-  const namedCheckbox = page.getByRole("checkbox", { name: new RegExp(`^${escapeRegExp(listName)}$`, "i") }).first();
-  if (await namedCheckbox.isVisible().catch(() => false)) {
+  const namedCheckboxes = page.getByRole("checkbox", { name: new RegExp(`^${escapeRegExp(listName)}$`, "i") });
+  const visibleCheckboxes = [];
+  for (let index = 0; index < await namedCheckboxes.count(); index += 1) {
+    const checkbox = namedCheckboxes.nth(index);
+    if (await checkbox.isVisible().catch(() => false)) {
+      visibleCheckboxes.push(checkbox);
+    }
+  }
+  if (visibleCheckboxes.length > 1) {
+    throw new Error(`Multiple visible lists named "${listName}" were found. Clean up duplicate list names or use a unique list name before running automation.`);
+  }
+  if (visibleCheckboxes.length === 1) {
+    const namedCheckbox = visibleCheckboxes[0];
     if (createOnly) {
       return { found: true, changed: false };
     }
@@ -238,10 +249,13 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-async function selectOrCreateList(page, listName, { createOnly = false } = {}) {
+async function selectOrCreateList(page, listName, { createOnly = false, allowCreate = true } = {}) {
   const existing = await setExistingListSelection(page, listName, { createOnly });
   if (existing.found) {
     return { created: false, changed: existing.changed, existed: true };
+  }
+  if (!allowCreate) {
+    throw new Error(`List "${listName}" was not found. Refusing to create a new list because allowCreate is false.`);
   }
 
   const newListClicked = await clickFirst(page, [
@@ -299,24 +313,19 @@ async function createList({ listName, seedPlace, headless = false, profileDir = 
   }
 }
 
-async function addPlaceToList({ listName, place, headless = false, profileDir = DEFAULT_PROFILE_DIR, cdpPort = DEFAULT_CDP_PORT, captureError = false, screenshotDir } = {}) {
+async function addPlaceToList({ listName, place, headless = false, profileDir = DEFAULT_PROFILE_DIR, cdpPort = DEFAULT_CDP_PORT, captureError = false, screenshotDir, allowCreateList = true } = {}) {
   if (!listName) throw new Error("listName is required.");
   if (!place) throw new Error("place is required.");
   const session = await openMaps({ headless, profileDir, cdpPort });
   const { page, profileDir: usedProfileDir } = session;
   try {
-    await ensureSignedIn(page);
-    await searchPlace(page, place);
-    await ensureSignedIn(page);
-    const placeSummary = await getPlaceSummary(page);
-    await clickSave(page);
-    const result = await selectOrCreateList(page, listName);
+    const result = await addPlaceToListInSession(page, { listName, place, allowCreateList });
     return {
       ok: true,
       operation: "addPlaceToList",
       listName,
       place,
-      placeSummary,
+      placeSummary: result.placeSummary,
       profileDir: usedProfileDir,
       createdList: result.created,
       changed: result.changed
@@ -327,6 +336,20 @@ async function addPlaceToList({ listName, place, headless = false, profileDir = 
   } finally {
     await closeAutomationSession(session);
   }
+}
+
+async function addPlaceToListInSession(page, { listName, place, allowCreateList = true }) {
+  await ensureSignedIn(page);
+  await searchPlace(page, place);
+  await ensureSignedIn(page);
+  const placeSummary = await getPlaceSummary(page);
+  await clickSave(page);
+  const result = await selectOrCreateList(page, listName, { allowCreate: allowCreateList });
+  return {
+    placeSummary,
+    created: result.created,
+    changed: result.changed
+  };
 }
 
 async function removePlaceFromList({ listName, place, headless = false, profileDir = DEFAULT_PROFILE_DIR, cdpPort = DEFAULT_CDP_PORT, captureError = false, screenshotDir } = {}) {
@@ -361,28 +384,46 @@ async function removePlaceFromList({ listName, place, headless = false, profileD
   }
 }
 
-async function batchAddPlacesToList({ listName, places, dryRun = true, headless = false, profileDir = DEFAULT_PROFILE_DIR, cdpPort = DEFAULT_CDP_PORT, captureError = false, screenshotDir } = {}) {
+async function batchAddPlacesToList({ listName, places, dryRun = true, headless = false, profileDir = DEFAULT_PROFILE_DIR, cdpPort = DEFAULT_CDP_PORT, captureError = false, screenshotDir, allowCreateList = false } = {}) {
   if (!listName) throw new Error("listName is required.");
   if (!Array.isArray(places) || places.length === 0) throw new Error("places must be a non-empty array.");
   const results = [];
-  for (const place of places) {
-    if (dryRun) {
+  if (dryRun) {
+    for (const place of places) {
       results.push({
         place,
         planned: true,
         searchUrl: mapsSearchUrl(place)
       });
-      continue;
     }
+  } else {
+    const session = await openMaps({ headless, profileDir, cdpPort });
+    const { page } = session;
     try {
-      results.push(await addPlaceToList({ listName, place, headless, profileDir, cdpPort, captureError, screenshotDir }));
-    } catch (error) {
-      results.push({
-        ok: false,
-        place,
-        error: error.message,
-        screenshot: error.screenshot
-      });
+      for (const place of places) {
+        try {
+          const result = await addPlaceToListInSession(page, { listName, place, allowCreateList });
+          results.push({
+            ok: true,
+            operation: "addPlaceToList",
+            listName,
+            place,
+            placeSummary: result.placeSummary,
+            createdList: result.created,
+            changed: result.changed
+          });
+        } catch (error) {
+          error.screenshot = await captureFailure(page, { captureError, screenshotDir });
+          results.push({
+            ok: false,
+            place,
+            error: error.message,
+            screenshot: error.screenshot
+          });
+        }
+      }
+    } finally {
+      await closeAutomationSession(session);
     }
   }
   return {
